@@ -44,7 +44,7 @@ $referLink = route('register', ['refer' => Auth::user()->username]);
                     <h5 class="card-title mb-0">মোট আয়: <span class="text-success fw-bold">৳{{
                             number_format($incomeWallet, 2) }}</span></h5>
                     <a href="{{ route('user.balance.request') }}" class="btn btn-sm btn-primary">
-                        <i class="fas fa-paper-plane me-1"></i> রিকোয়েস্ট করুন
+                        <i class="fas fa-paper-plane me-1"></i> ডিপোজিট করুন
                     </a>
                 </div>
             </div>

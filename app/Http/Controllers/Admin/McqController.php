@@ -24,7 +24,9 @@ class McqController extends Controller
     public function index()
     {
         $pageTitle = 'MCQ List';
-        $mcqs = Mcq::latest()->get();
+        $mcqs = Mcq::where('mcq_type', 5)
+            ->latest()
+            ->get();
         return view('admin.mcq.index', compact('mcqs','pageTitle'));
     }
 

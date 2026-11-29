@@ -55,7 +55,9 @@ class FrontendController extends Controller
         if(!auth()->check()){
             return redirect()->route('login')->with('error','অনুগ্রহ করে লগইন করুন।');
         }
-        $quizs = Mcq::latest()->get();
+        $quizs = Mcq::where('mcq_type', 5)
+            ->latest()
+            ->get();
         return view('frontend.exam.online_quiz',compact('pageTitle','quizs'));
     }
 
