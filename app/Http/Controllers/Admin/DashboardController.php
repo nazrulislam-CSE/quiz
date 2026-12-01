@@ -4,16 +4,13 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Admission;
-use App\Models\AdmissionInfo;
 use App\Models\BalanceRequest;
 use App\Models\BalanceTransfer;
 use App\Models\BookOrder;
-use App\Models\Branch;
-use App\Models\Commission;
 use App\Models\CourseOrder;
-use App\Models\Department;
+use App\Models\Ebook;
+use App\Models\Eproduct;
 use App\Models\EproductOrder;
-use App\Models\Generation;
 use App\Models\Mcq;
 use App\Models\Rank;
 use App\Models\Recharge;
@@ -22,7 +19,6 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Withdraw;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 
 class DashboardController extends Controller
 {
@@ -32,190 +28,195 @@ class DashboardController extends Controller
         $settings  = Setting::latest()->get();
 
         /* ============================================================
-           USER STATS
+           1. BOOK SECTION
         ============================================================ */
-        $totalUsers    = User::count();
-        $activeUsers   = User::where('status', 1)->count();
-        $inactiveUsers = User::where('status', 0)->count();
+        $totalBooks      = Ebook::where('status', 'active')->count();
+        $totalBookSales  = BookOrder::where('payment_status', 'paid')->sum('paid_amount');
+        $totalBookOrders = BookOrder::where('payment_status', 'paid')->count();
 
-        /* ============================================================
-           PRODUCT SALES
-        ============================================================ */
-        $totalProductSales = EproductOrder::where('payment_status', 'paid')
-            ->sum('paid_amount');
-
-        $totalProductCommission = Transaction::where('out', 'referral')
-            ->where('status', 'success')
-            ->where('purpose', 'like', '%Eproduct%')
-            ->sum('amount');
-
-        $totalProductOrders = EproductOrder::where('payment_status', 'paid')->count();
-
-        /* ============================================================
-           BOOK SALES
-        ============================================================ */
-        $totalBookSales = BookOrder::where('payment_status', 'paid')
-            ->sum('paid_amount');
-
-        $totalBookCommission = Transaction::where('out', 'referral')
+        // Actual Commission Distributed
+        $bookCommission = Transaction::where('out', 'referral')
             ->where('status', 'success')
             ->where('purpose', 'like', '%Book%Commission%')
             ->sum('amount');
 
-        $totalBookOrders = BookOrder::where('payment_status', 'paid')->count();
+        // Expected Commission (প্রতিটি order এর ebook->commission)
+        $bookExpectedCommission = 0;
+        foreach (BookOrder::where('payment_status', 'paid')->with('ebook')->get() as $order) {
+            if ($order->ebook) {
+                $bookExpectedCommission += (float) $order->ebook->commission;
+            }
+        }
+
+        // Paid = Actual Distributed (বিতরণ হয়েছে)
+        $bookPaidCommission = $bookCommission;
+
+        // Flash = Expected − Actual (লেভেল খালি থাকলে যা বাকি)
+        $bookFlash = max(0, $bookExpectedCommission - $bookCommission);
 
         /* ============================================================
-           EXAM / COURSE SALES
+           2. PRODUCT SECTION
         ============================================================ */
-        $totalExamSales = CourseOrder::where('payment_status', 'paid')
-            ->sum('paid_amount');
+        $totalProducts      = Eproduct::where('status', 'active')->count();
+        $totalProductSales  = EproductOrder::where('payment_status', 'paid')->sum('paid_amount');
+        $totalProductOrders = EproductOrder::where('payment_status', 'paid')->count();
 
-        $totalExamCommission = Transaction::where('out', 'referral')
+        $productCommission = Transaction::where('out', 'referral')
+            ->where('status', 'success')
+            ->where('purpose', 'like', '%Eproduct%')
+            ->sum('amount');
+
+        $productExpectedCommission = 0;
+        foreach (EproductOrder::where('payment_status', 'paid')->with('eproduct')->get() as $order) {
+            if ($order->eproduct) {
+                $productExpectedCommission += (float) $order->eproduct->commission;
+            }
+        }
+
+        $productPaidCommission = $productCommission;
+        $productFlash = max(0, $productExpectedCommission - $productCommission);
+
+        /* ============================================================
+           3. USER SECTION
+        ============================================================ */
+        $totalUsers       = User::count();
+        $activeUsers      = User::where('status', 1)->count();
+        $inactiveUsers    = User::where('status', 0)->count();
+        $totalUserPayment = Transaction::where('status', 'success')->where('out', 'in')->sum('amount');
+
+        // Total Refer Balance = সব ইউজারের income_wallet
+        $userTotalCommission = User::sum('income_wallet');
+
+        // Paid = যত withdraw approved হয়েছে
+        $userPaidCommission = Withdraw::where('status', 'approve')->sum('amount');
+
+        // Flash = Refer Balance − Withdraw (যা এখনো withdraw হয়নি)
+        $userFlash = max(0, $userTotalCommission - $userPaidCommission);
+
+        /* ============================================================
+           4. DEPOSIT SECTION
+        ============================================================ */
+        $totalDeposit      = BalanceRequest::where('status', 'approved')->sum('amount');
+        $totalDepositCount = BalanceRequest::where('status', 'approved')->count();
+
+        $depositCommission = Transaction::where('out', 'referral')
+            ->where('status', 'success')
+            ->where('purpose', 'like', '%Recharge%')
+            ->sum('amount');
+
+        $depositPaidCommission = $depositCommission;
+
+        // Expected = Deposit × 20% (company profit rule)
+        $depositExpectedCommission = $totalDeposit * 0.20;
+        $depositFlash = max(0, $depositExpectedCommission - $depositCommission);
+
+        /* ============================================================
+           5. COURSE SECTION
+        ============================================================ */
+        $totalCourseSales  = CourseOrder::where('payment_status', 'paid')->count();
+        $totalCourseAmount = CourseOrder::where('payment_status', 'paid')->sum('paid_amount');
+
+        $courseCommission = Transaction::where('out', 'referral')
             ->where('status', 'success')
             ->where('purpose', 'like', '%Course%Commission%')
             ->sum('amount');
 
-        $totalExamOrders = CourseOrder::where('payment_status', 'paid')->count();
+        $coursePaidCommission = $courseCommission;
 
-        /* ============================================================
-           REFER / COMMISSION
-        ============================================================ */
-        $totalReferBalance = User::sum('income_wallet');
-        $totalReferCount   = Generation::where('status', 1)->count();
-        $totalReferAmount  = Generation::where('status', 1)->sum('commission');
-
-        /* ============================================================
-           WITHDRAW
-        ============================================================ */
-        $totalWithdraw = 0;
-        if (class_exists(Withdraw::class)) {
-            $totalWithdraw = Withdraw::where('status', 'approve')->sum('amount');
+        // Expected = Course Price × 35% (Buyer 20% + Direct 10% + 1st Gen 5%)
+        $courseExpectedCommission = 0;
+        foreach (CourseOrder::where('payment_status', 'paid')->with('course')->get() as $order) {
+            if ($order->course) {
+                $coursePrice = (float) ($order->course->discount_price ?? $order->course->price);
+                $courseExpectedCommission += $coursePrice * 0.35;
+            }
         }
 
-        $withdrawPending = 0;
-        if (class_exists(Withdraw::class)) {
-            $withdrawPending = Withdraw::where('status', 'pending')->sum('amount');
-        }
+        $courseFlash = max(0, $courseExpectedCommission - $courseCommission);
 
         /* ============================================================
-           RECHARGE / BALANCE REQUEST
+           6. TOP UP SECTION
         ============================================================ */
-        $totalRecharge = BalanceRequest::where('status', 'approved')
+        $totalTopUp       = Recharge::where('status', 'success')->count();
+        $totalTopUpAmount = Recharge::where('status', 'success')->sum('amount');
+
+        $topUpCommission = Transaction::where('out', 'deposit')
+            ->where('status', 'success')
+            ->where('purpose', 'like', '%Recharge%')
             ->sum('amount');
 
-        $totalRechargePaid = BalanceRequest::where('payment_status', 'paid')
-            ->sum('amount');
+        $topUpPaidCommission = $topUpCommission;
 
-        $totalBalanceRequest    = BalanceRequest::sum('amount');
-        $approvedBalanceRequest = BalanceRequest::where('status', 'approved')->sum('amount');
-        $pendingBalanceRequest  = BalanceRequest::where('status', 'pending')->sum('amount');
-
-        $totalRechargeCount = Recharge::where('status', 'success')->count();
-        $totalRechargeAmount = Recharge::where('status', 'success')->sum('amount');
+        // Expected = 5% of top up amount
+        $topUpExpectedCommission = $totalTopUpAmount * 0.05;
+        $topUpFlash = max(0, $topUpExpectedCommission - $topUpCommission);
 
         /* ============================================================
-           BALANCE TRANSFER
+           7. WITHDRAW SECTION
         ============================================================ */
-        $totalBalanceTransfer = BalanceTransfer::where('status', 'success')
-            ->sum('amount');
+        $totalWithdrawApproved = Withdraw::where('status', 'approve')->sum('amount');
+        $totalWithdrawPending  = Withdraw::where('status', 'pending')->sum('amount');
+        $totalWithdrawRejected = Withdraw::where('status', 'rejected')->sum('amount');
+        $totalWithdrawCount    = Withdraw::where('status', 'approve')->count();
+        $totalWithdrawRequests = Withdraw::count();
 
-        $totalBalanceTransferCount = BalanceTransfer::where('status', 'success')->count();
-
-        /* ============================================================
-           TRANSACTION SUMMARY
-        ============================================================ */
-        $totalTransactions = Transaction::where('status', 'success')->count();
-        $totalIncome       = Transaction::where('status', 'success')->where('out', 'in')->sum('amount');
-        $totalReferral     = Transaction::where('status', 'success')->where('out', 'referral')->sum('amount');
+        // Withdraw Flash = Refer Balance − Withdraw Approved
+        $withdrawFlash = max(0, $userTotalCommission - $totalWithdrawApproved);
 
         /* ============================================================
-           MCQs / ADMISSIONS / RANKS
+           OTHER STATS
         ============================================================ */
-        $totalMcqs       = Mcq::count();
-        $totalAdmissions = Admission::where('status', 1)->count();
-        $totalAdmissionInfos = AdmissionInfo::where('status', 1)->count();
-        $totalBranches   = Branch::where('status', 1)->count();
-        $totalRanks      = Rank::where('status', 1)->count();
-        $totalDepartments = Department::where('status', 1)->count();
+        $totalBalanceTransfer = BalanceTransfer::where('status', 'success')->sum('amount');
+        $totalTransactions    = Transaction::where('status', 'success')->count();
+        $totalMcqs            = Mcq::count();
+        $totalAdmissions      = Admission::where('status', 1)->count();
+        $totalRanks           = Rank::where('status', 1)->count();
 
         /* ============================================================
            RECENT DATA
         ============================================================ */
-        $recentProductOrders = EproductOrder::with('eproduct')->latest()->take(5)->get();
         $recentBookOrders    = BookOrder::with('ebook')->latest()->take(5)->get();
+        $recentProductOrders = EproductOrder::with('eproduct')->latest()->take(5)->get();
         $recentCourseOrders  = CourseOrder::with('course')->latest()->take(5)->get();
         $recentUsers         = User::latest()->take(5)->get();
-        $recentBalanceRequests = BalanceRequest::with('user')->latest()->take(5)->get();
-
-        /* ============================================================
-           CHART DATA (Last 7 days revenue)
-        ============================================================ */
-        $chartDays = [];
-        $chartProduct = [];
-        $chartBook = [];
-        $chartCourse = [];
-
-        for ($i = 6; $i >= 0; $i--) {
-            $date = now()->subDays($i);
-            $chartDays[] = $date->format('d M');
-
-            $chartProduct[] = (float) EproductOrder::where('payment_status', 'paid')
-                ->whereDate('paid_at', $date)->sum('paid_amount');
-
-            $chartBook[] = (float) BookOrder::where('payment_status', 'paid')
-                ->whereDate('paid_at', $date)->sum('paid_amount');
-
-            $chartCourse[] = (float) CourseOrder::where('payment_status', 'paid')
-                ->whereDate('paid_at', $date)->sum('paid_amount');
-        }
+        $recentWithdraws     = Withdraw::with('user')->latest()->take(5)->get();
 
         return view('admin.dashboard.index', compact(
-            'pageTitle',
-            'settings',
-            'totalUsers',
-            'activeUsers',
-            'inactiveUsers',
-            'totalProductSales',
-            'totalProductCommission',
-            'totalProductOrders',
-            'totalBookSales',
-            'totalBookCommission',
-            'totalBookOrders',
-            'totalExamSales',
-            'totalExamCommission',
-            'totalExamOrders',
-            'totalReferBalance',
-            'totalReferCount',
-            'totalReferAmount',
-            'totalWithdraw',
-            'withdrawPending',
-            'totalRecharge',
-            'totalRechargePaid',
-            'totalBalanceRequest',
-            'approvedBalanceRequest',
-            'pendingBalanceRequest',
-            'totalRechargeCount',
-            'totalRechargeAmount',
-            'totalBalanceTransfer',
-            'totalBalanceTransferCount',
-            'totalTransactions',
-            'totalIncome',
-            'totalReferral',
-            'totalMcqs',
-            'totalAdmissions',
-            'totalAdmissionInfos',
-            'totalBranches',
-            'totalRanks',
-            'totalDepartments',
-            'recentProductOrders',
-            'recentBookOrders',
-            'recentCourseOrders',
-            'recentUsers',
-            'recentBalanceRequests',
-            'chartDays',
-            'chartProduct',
-            'chartBook',
-            'chartCourse'
+            'pageTitle', 'settings',
+
+            // Book
+            'totalBooks', 'totalBookSales', 'totalBookOrders',
+            'bookCommission', 'bookExpectedCommission', 'bookPaidCommission', 'bookFlash',
+
+            // Product
+            'totalProducts', 'totalProductSales', 'totalProductOrders',
+            'productCommission', 'productExpectedCommission', 'productPaidCommission', 'productFlash',
+
+            // User
+            'totalUsers', 'activeUsers', 'inactiveUsers',
+            'totalUserPayment', 'userTotalCommission', 'userPaidCommission', 'userFlash',
+
+            // Deposit
+            'totalDeposit', 'totalDepositCount',
+            'depositCommission', 'depositExpectedCommission', 'depositPaidCommission', 'depositFlash',
+
+            // Course
+            'totalCourseSales', 'totalCourseAmount',
+            'courseCommission', 'courseExpectedCommission', 'coursePaidCommission', 'courseFlash',
+
+            // Top Up
+            'totalTopUp', 'totalTopUpAmount',
+            'topUpCommission', 'topUpExpectedCommission', 'topUpPaidCommission', 'topUpFlash',
+
+            // Withdraw
+            'totalWithdrawApproved', 'totalWithdrawPending', 'totalWithdrawRejected',
+            'totalWithdrawCount', 'totalWithdrawRequests', 'withdrawFlash',
+
+            // Others
+            'totalBalanceTransfer', 'totalTransactions',
+            'totalMcqs', 'totalAdmissions', 'totalRanks',
+            'recentBookOrders', 'recentProductOrders',
+            'recentCourseOrders', 'recentUsers', 'recentWithdraws'
         ));
     }
 }

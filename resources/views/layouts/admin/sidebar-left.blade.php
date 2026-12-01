@@ -308,6 +308,26 @@
                                 href="{{ route('admin.online.quiz.report')}}">Online Quiz Report</a></li>
                     </ul>
                 </li>
+                <li class="slide {{ Request::is('admin/users*') ? 'is-expanded' : '' }}">
+                    <a class="side-menu__item" data-bs-toggle="slide" href="javascript:void(0);">
+                        <i class="side-menu__icon fas fa-users"></i>
+                        <span class="side-menu__label">Users</span>
+                        <i class="angle fe fe-chevron-down hor-angle"></i>
+                    </a>
+
+                    <ul class="slide-menu">
+                        <li class="side-menu__label1">
+                            <a href="javascript:void(0);">User</a>
+                        </li>
+
+                        <li>
+                            <a class="slide-item {{ Request::is('admin/users/index') ? 'active' : '' }}"
+                                href="{{ route('admin.user.index') }}">
+                                User List
+                            </a>
+                        </li>
+                    </ul>
+                </li>
                 <li class="slide {{ Request::is('admin/slider*') ? 'is-expanded' : '' }}">
                     <a class="side-menu__item" data-bs-toggle="slide" href="javascript:void(0);">
                         <i class="side-menu__icon fas fa-store-alt"></i>
