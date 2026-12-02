@@ -18,6 +18,7 @@ use App\Models\Setting;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Withdraw;
+use App\Models\Commission;
 use Illuminate\Support\Facades\Auth;
 
 class DashboardController extends Controller
@@ -76,23 +77,57 @@ class DashboardController extends Controller
         $productPaidCommission = $productCommission;
         $productFlash = max(0, $productExpectedCommission - $productCommission);
 
-        /* ============================================================
-           3. USER SECTION
+      /* ============================================================
+        3. USER SECTION
         ============================================================ */
-        $totalUsers       = User::count();
-        $activeUsers      = User::where('status', 1)->count();
-        $inactiveUsers    = User::where('status', 0)->count();
-        $totalUserPayment = Transaction::where('status', 'success')->where('out', 'in')->sum('amount');
 
-        // Total Refer Balance = সব ইউজারের income_wallet
-        $userTotalCommission = User::sum('income_wallet');
+        $totalUsers = User::count();
 
-        // Paid = যত withdraw approved হয়েছে
-        $userPaidCommission = Withdraw::where('status', 'approve')->sum('amount');
+        // Active User: Minimum 100 Taka Successful Deposit
+        $activeUsers = User::where('status', 1)
+            ->whereIn('id', Transaction::where('status', 'success')
+                ->where('out', 'in')
+                ->where('purpose', 'EPS Balance Deposit')
+                ->where('amount', '>=', 100)
+                ->distinct()
+                ->pluck('user_id'))
+            ->count();
 
-        // Flash = Refer Balance − Withdraw (যা এখনো withdraw হয়নি)
+        $inactiveUsers = $totalUsers - $activeUsers;
+
+
+        // Total EPS Balance Deposit
+        $totalUserPayment = Transaction::where('status', 'success')
+            ->where('out', 'in')
+            ->where('purpose', 'EPS Balance Deposit')
+            ->sum('amount');
+
+
+        // Dynamic Commission Percentage
+        $commissionRate = Commission::selectRaw('
+            COALESCE(SUM(refer1), 0) +
+            COALESCE(SUM(refer2), 0) +
+            COALESCE(SUM(refer3), 0) as total
+        ')->value('total') ?? 0;
+
+
+        // Total Refer Balance
+        $userTotalCommission = ($totalUserPayment * $commissionRate) / 100;
+
+
+        // Paid Commission: All Referral Levels
+        $userPaidCommission = Transaction::where('status', 'success')
+            ->where('out', 'referral')
+            ->whereIn('purpose', [
+                'Direct Referral Commission',
+                '1st Generation Referral Commission',
+                '2nd Generation Referral Commission',
+            ])
+            ->sum('amount');
+
+
+        // Company Profit / Flash
         $userFlash = max(0, $userTotalCommission - $userPaidCommission);
-
         /* ============================================================
            4. DEPOSIT SECTION
         ============================================================ */
