@@ -28,12 +28,25 @@ class DashboardController extends Controller
         $pageTitle = 'Dashboard';
         $settings  = Setting::latest()->get();
 
+        
+        
         /* ============================================================
-           1. BOOK SECTION
+            1. BOOK SECTION
         ============================================================ */
-        $totalBooks      = Ebook::where('status', 'active')->count();
-        $totalBookSales  = BookOrder::where('payment_status', 'paid')->sum('paid_amount');
-        $totalBookOrders = BookOrder::where('payment_status', 'paid')->count();
+
+        // Total Active Books
+        $totalBooks = Ebook::where('status', 'active')->count();
+
+
+        // Total Paid Book Sales
+        $totalBookSales = BookOrder::where('payment_status', 'paid')
+            ->sum('paid_amount');
+
+
+        // Total Paid Book Orders
+        $totalBookOrders = BookOrder::where('payment_status', 'paid')
+            ->count();
+
 
         // Actual Commission Distributed
         $bookCommission = Transaction::where('out', 'referral')
@@ -41,49 +54,119 @@ class DashboardController extends Controller
             ->where('purpose', 'like', '%Book%Commission%')
             ->sum('amount');
 
-        // Expected Commission (প্রতিটি order এর ebook->commission)
+
+        // Expected Commission (All Paid Orders)
         $bookExpectedCommission = 0;
-        foreach (BookOrder::where('payment_status', 'paid')->with('ebook')->get() as $order) {
+
+        $paidBookOrders = BookOrder::where('payment_status', 'paid')
+            ->with('ebook')
+            ->get();
+
+        foreach ($paidBookOrders as $order) {
             if ($order->ebook) {
                 $bookExpectedCommission += (float) $order->ebook->commission;
             }
         }
 
-        // Paid = Actual Distributed (বিতরণ হয়েছে)
+
+        // Total Commission
+        $bookTotalCommission = $bookExpectedCommission;
+
+
+        // Paid Commission
         $bookPaidCommission = $bookCommission;
 
-        // Flash = Expected − Actual (লেভেল খালি থাকলে যা বাকি)
-        $bookFlash = max(0, $bookExpectedCommission - $bookCommission);
 
+        // Flash: Unpaid Referral Commission
+        $bookFlash = max(
+            0,
+            $bookTotalCommission - $bookPaidCommission
+        );
+
+
+        // Company Profit
+        $bookCompanyProfit = $bookTotalCommission;
+
+
+        // Book Net Cost
+        $bookNetCost = max(
+            0,
+            $totalBookSales - $bookTotalCommission - $bookCompanyProfit
+        );
+
+
+        
         /* ============================================================
-           2. PRODUCT SECTION
+            2. PRODUCT SECTION
         ============================================================ */
-        $totalProducts      = Eproduct::where('status', 'active')->count();
-        $totalProductSales  = EproductOrder::where('payment_status', 'paid')->sum('paid_amount');
-        $totalProductOrders = EproductOrder::where('payment_status', 'paid')->count();
 
+        // Total Active Products
+        $totalProducts = Eproduct::where('status', 'active')->count();
+
+
+        // Total Paid Product Sales
+        $totalProductSales = EproductOrder::where('payment_status', 'paid')
+            ->sum('paid_amount');
+
+
+        // Total Paid Product Orders
+        $totalProductOrders = EproductOrder::where('payment_status', 'paid')
+            ->count();
+
+
+        // Actual Commission Distributed
         $productCommission = Transaction::where('out', 'referral')
             ->where('status', 'success')
             ->where('purpose', 'like', '%Eproduct%')
             ->sum('amount');
 
+
+        // Expected Commission (All Paid Orders)
         $productExpectedCommission = 0;
-        foreach (EproductOrder::where('payment_status', 'paid')->with('eproduct')->get() as $order) {
+
+        $paidProductOrders = EproductOrder::where('payment_status', 'paid')
+            ->with('eproduct')
+            ->get();
+
+        foreach ($paidProductOrders as $order) {
             if ($order->eproduct) {
                 $productExpectedCommission += (float) $order->eproduct->commission;
             }
         }
 
-        $productPaidCommission = $productCommission;
-        $productFlash = max(0, $productExpectedCommission - $productCommission);
 
-      /* ============================================================
-        3. USER SECTION
+        // Total Commission
+        $productTotalCommission = $productExpectedCommission;
+
+
+        // Paid Commission
+        $productPaidCommission = $productCommission;
+
+
+        // Flash: Unpaid Referral Commission
+        $productFlash = max(
+            0,
+            $productTotalCommission - $productPaidCommission
+        );
+
+
+        // Company Profit
+        $productCompanyProfit = $productTotalCommission;
+
+
+        // Product Net Cost
+        $productNetCost = max(
+            0,
+            $totalProductSales - $productTotalCommission - $productCompanyProfit
+        );
+        
+        /* ============================================================
+            3. USER SECTION
         ============================================================ */
 
         $totalUsers = User::count();
 
-        // Active User: Minimum 100 Taka Successful Deposit
+        // Active User
         $activeUsers = User::where('status', 1)
             ->whereIn('id', Transaction::where('status', 'success')
                 ->where('out', 'in')
@@ -103,7 +186,7 @@ class DashboardController extends Controller
             ->sum('amount');
 
 
-        // Dynamic Commission Percentage
+        // Dynamic Referral Commission Rate
         $commissionRate = Commission::selectRaw('
             COALESCE(SUM(refer1), 0) +
             COALESCE(SUM(refer2), 0) +
@@ -111,11 +194,15 @@ class DashboardController extends Controller
         ')->value('total') ?? 0;
 
 
-        // Total Refer Balance
+        // Company Profit Rate
+        $companyRate = max(0, 100 - $commissionRate);
+
+
+        // Total Referral Commission (35%)
         $userTotalCommission = ($totalUserPayment * $commissionRate) / 100;
 
 
-        // Paid Commission: All Referral Levels
+        // Paid Commission
         $userPaidCommission = Transaction::where('status', 'success')
             ->where('out', 'referral')
             ->whereIn('purpose', [
@@ -126,8 +213,14 @@ class DashboardController extends Controller
             ->sum('amount');
 
 
-        // Company Profit / Flash
+        // Flash: Unpaid Referral Commission
         $userFlash = max(0, $userTotalCommission - $userPaidCommission);
+
+
+        // Company Profit (65%)
+        $userUnpaidCommission = ($totalUserPayment * $companyRate) / 100;
+
+
         /* ============================================================
            4. DEPOSIT SECTION
         ============================================================ */
@@ -221,15 +314,15 @@ class DashboardController extends Controller
 
             // Book
             'totalBooks', 'totalBookSales', 'totalBookOrders',
-            'bookCommission', 'bookExpectedCommission', 'bookPaidCommission', 'bookFlash',
+            'bookCommission', 'bookExpectedCommission', 'bookPaidCommission', 'bookFlash','bookCompanyProfit','bookTotalCommission','bookNetCost',
 
             // Product
             'totalProducts', 'totalProductSales', 'totalProductOrders',
-            'productCommission', 'productExpectedCommission', 'productPaidCommission', 'productFlash',
+            'productCommission', 'productExpectedCommission', 'productPaidCommission', 'productFlash','productCompanyProfit','productTotalCommission','productNetCost',
 
             // User
             'totalUsers', 'activeUsers', 'inactiveUsers',
-            'totalUserPayment', 'userTotalCommission', 'userPaidCommission', 'userFlash',
+            'totalUserPayment', 'userTotalCommission', 'userPaidCommission','userUnpaidCommission','userFlash',
 
             // Deposit
             'totalDeposit', 'totalDepositCount',
